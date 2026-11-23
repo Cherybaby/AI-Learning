@@ -1,0 +1,596 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>车辆侧偏角_侧偏力_漂移</title>
+<script id="MathJax-script" async
+  src="https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-mml-chtml.js">
+</script>
+<script>
+MathJax = {
+  tex: {
+    inlineMath: [['$','$'], ['\\(','\\)']],
+    displayMath: [['$$','$$'], ['\\[','\\]']],
+    processEscapes: true,
+  }
+};
+</script>
+<style>
+:root {
+  --bg: #ffffff;
+  --fg: #1a1a1a;
+  --border: #e0e0e0;
+  --code-bg: #f5f5f5;
+  --table-stripe: #fafafa;
+  --link: #1a6fb5;
+  --h1-border: #333;
+  --h2-border: #888;
+  --info-bg: #eef6fc;
+  --info-border: #b8d8f0;
+}
+body {
+  max-width: 860px;
+  margin: 0 auto;
+  padding: 2rem 1.5rem;
+  font-family: "PingFang SC", "Microsoft YaHei", "Noto Sans SC", sans-serif;
+  line-height: 1.8;
+  color: var(--fg);
+  background: var(--bg);
+}
+h1 { font-size: 1.8rem; border-bottom: 2px solid var(--h1-border); padding-bottom: 0.3em; margin-top: 1.8em; }
+h2 { font-size: 1.4rem; border-bottom: 1px solid var(--h2-border); padding-bottom: 0.2em; margin-top: 1.6em; }
+h3 { font-size: 1.15rem; margin-top: 1.4em; }
+h4 { font-size: 1rem; margin-top: 1.2em; }
+a { color: var(--link); text-decoration: none; }
+a:hover { text-decoration: underline; }
+code {
+  background: var(--code-bg);
+  padding: 0.15em 0.4em;
+  border-radius: 4px;
+  font-size: 0.92em;
+  font-family: "Fira Code", "Source Code Pro", Consolas, monospace;
+}
+pre {
+  background: var(--code-bg);
+  padding: 1em 1.2em;
+  border-radius: 6px;
+  overflow-x: auto;
+  line-height: 1.5;
+}
+pre code { background: none; padding: 0; }
+table {
+  border-collapse: collapse;
+  width: 100%;
+  margin: 1em 0;
+}
+th, td {
+  border: 1px solid var(--border);
+  padding: 0.55em 0.8em;
+  text-align: left;
+}
+th { background: var(--code-bg); font-weight: 600; }
+tr:nth-child(even) { background: var(--table-stripe); }
+blockquote {
+  border-left: 4px solid var(--info-border);
+  background: var(--info-bg);
+  margin: 1em 0;
+  padding: 0.6em 1em;
+  color: #555;
+}
+hr { border: none; border-top: 1px solid var(--border); margin: 2em 0; }
+img { max-width: 100%; }
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #1e1e1e;
+    --fg: #d4d4d4;
+    --border: #444;
+    --code-bg: #2d2d2d;
+    --table-stripe: #252525;
+    --link: #569cd6;
+    --h1-border: #666;
+    --h2-border: #555;
+    --info-bg: #1a2a3a;
+    --info-border: #2a4a6a;
+  }
+  blockquote { color: #aaa; }
+}
+@media print {
+  body { max-width: 100%; padding: 0; font-size: 11pt; }
+  pre, blockquote { break-inside: avoid; }
+}
+</style>
+</head>
+<body>
+<h1 id="_1">汽车侧偏角、侧偏力与漂移</h1>
+<hr />
+<h2 id="1">1. 引言</h2>
+<p>汽车在转向行驶时,轮胎会产生侧偏现象,这是车辆动力学中最基础也最核心的物理过程之一。侧偏角与侧偏力直接决定了车辆的转向响应特性(不足/过度转向),而漂移(drift)则是侧向力达到附着极限后车辆的失控或受控滑动状态。本文将系统阐述三者的物理定义、数学关系、估算方法及控制策略。</p>
+<hr />
+<h2 id="2">2. 核心概念定义</h2>
+<h3 id="21-slip-angle">2.1 侧偏角 (Slip Angle, <code>α</code>)</h3>
+<p><strong>轮胎侧偏角</strong>(Tire Slip Angle):轮胎接地印迹中心的速度方向与轮胎旋转平面之间的夹角。</p>
+<div class="arithmatex">\[
+\alpha = \arctan\left(\frac{v_y}{v_x}\right)
+\]</div>
+<ul>
+<li>其中 <span class="arithmatex">\(v_x\)</span> 为轮胎纵向速度,<span class="arithmatex">\(v_y\)</span> 为侧向速度</li>
+<li><strong>符号约定</strong>:轮胎指向行迹方向左侧为负,右侧为正(SAE / ISO 有不同,本文采用 ISO 8855)</li>
+</ul>
+<p><strong>质心侧偏角</strong>(Vehicle Side Slip Angle, <code>β</code>):车辆质心速度矢量与车辆纵轴之间的夹角。</p>
+<div class="arithmatex">\[
+\beta = \arctan\left(\frac{v_y}{v_x}\right)
+\]</div>
+<ul>
+<li>其中 <span class="arithmatex">\(v_x\)</span>、<span class="arithmatex">\(v_y\)</span> 是车辆质心处的纵向和侧向速度</li>
+<li>β 是评价车辆稳定性的核心指标:正常行驶 |β| &lt; 2°;极限操控可达 5°~15°;急速漂移可达 30°~60°</li>
+</ul>
+<h3 id="22-lateral-cornering-force">2.2 侧偏力/侧向力 (Lateral / Cornering Force)</h3>
+<p><strong>侧偏力</strong>(也称为<strong>侧向力</strong>或<strong>转弯力</strong>):轮胎在侧偏角存在时,由轮胎-路面摩擦产生的垂直于轮胎旋转平面的地面反力。</p>
+<div class="arithmatex">\[
+F_y = f(\alpha, F_z, \mu, \ldots)
+\]</div>
+<ul>
+<li><span class="arithmatex">\(F_z\)</span>: 垂直载荷</li>
+<li><span class="arithmatex">\(\mu\)</span>: 路面摩擦系数</li>
+<li>侧偏力是车辆转弯时产生横摆力矩的根本来源</li>
+</ul>
+<p><strong>侧偏刚度</strong>(Cornering Stiffness):侧偏力对小侧偏角的敏感度,定义为侧偏力-侧偏角曲线在原点的斜率。</p>
+<div class="arithmatex">\[
+C_\alpha = \left. \frac{\partial F_y}{\partial \alpha} \right|_{\alpha=0}
+\]</div>
+<ul>
+<li>典型值:乘用车轮胎 <span class="arithmatex">\(C_\alpha \approx 400 \text{--} 800\ \text{N/deg}\)</span> 或 <span class="arithmatex">\(2\times 10^4 \text{--} 5\times 10^4\ \text{N/rad}\)</span></li>
+<li>侧偏刚度随垂直载荷增加而增加,但存在饱和效应</li>
+</ul>
+<h3 id="23-drift-oversteer-drift">2.3 漂移 (Drift / Oversteer Drift)</h3>
+<p><strong>漂移</strong>在车辆动力学中有两个层面的含义:</p>
+<ol>
+<li>
+<p><strong>失稳漂移</strong>(Uncontrolled Drift / Spin):后轴侧向力饱和,车辆绕竖轴过度转动而失去操控,是 ESC 需要抑制的状态;</p>
+</li>
+<li>
+<p><strong>受控漂移</strong>(Controlled Drift):驾驶员主动通过转向/油门/制动使车辆处于"后轮大侧偏、质心侧偏角大"的稳态滑动姿态——常见于赛车运动(漂移赛)和极限操控技术。</p>
+</li>
+</ol>
+<p><strong>区分要点</strong>:</p>
+<table>
+<thead>
+<tr>
+<th>特征</th>
+<th>失稳漂移</th>
+<th>受控漂移</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>车辆状态稳定性</td>
+<td>失稳(β发散)</td>
+<td>稳态或准稳态</td>
+</tr>
+<tr>
+<td>驾驶员控制程度</td>
+<td>失控</td>
+<td>通过油门/制动/反打方向维持</td>
+</tr>
+<tr>
+<td>质心侧偏角</td>
+<td>快速发散</td>
+<td>维持在一固定值附近</td>
+</tr>
+<tr>
+<td>ESC 干预</td>
+<td>主动干预抑制</td>
+<td>若不允许则可关掉 ESC</td>
+</tr>
+</tbody>
+</table>
+<h3 id="24">2.4 相关重要概念</h3>
+<table>
+<thead>
+<tr>
+<th>概念</th>
+<th>符号</th>
+<th>定义</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>横摆角速度</td>
+<td><span class="arithmatex">\(r\)</span> 或 <span class="arithmatex">\(\dot{\psi}\)</span></td>
+<td>车辆绕竖轴(Z 轴)的旋转角速度</td>
+</tr>
+<tr>
+<td>横摆角</td>
+<td><span class="arithmatex">\(\psi\)</span></td>
+<td>车辆航向角</td>
+</tr>
+<tr>
+<td>不足转向梯度</td>
+<td><span class="arithmatex">\(K_{ug}\)</span></td>
+<td>描述稳态转向时方向盘转角增量与侧向加速度的比值</td>
+</tr>
+<tr>
+<td>前轮转角</td>
+<td><span class="arithmatex">\(\delta\)</span> (或 <span class="arithmatex">\(\delta_f\)</span>)</td>
+<td>前轮相对于车辆纵轴的转向角</td>
+</tr>
+<tr>
+<td>摩擦椭圆</td>
+<td>—</td>
+<td>轮胎能产生的最大纵向力与最大侧向力的耦合包络</td>
+</tr>
+<tr>
+<td>侧向加速度</td>
+<td><span class="arithmatex">\(a_y\)</span></td>
+<td>车辆质心的侧向加速度,<span class="arithmatex">\(a_y = v_x \cdot r + \dot{v_y}\)</span></td>
+</tr>
+</tbody>
+</table>
+<hr />
+<h2 id="3">3. 关键物理关系</h2>
+<h3 id="31">3.1 轮胎侧偏特性</h3>
+<h4 id="311">3.1.1 线性区域</h4>
+<p>在小侧偏角范围内(一般 α &lt; 4°~5°),侧偏力与侧偏角近似成线性关系:</p>
+<div class="arithmatex">\[
+F_y = C_\alpha \cdot \alpha
+\]</div>
+<h4 id="312-pacejka-magic-formula">3.1.2 Pacejka Magic Formula (非线性模型)</h4>
+<p>描述全范围侧偏特性的半经验公式:</p>
+<div class="arithmatex">\[
+F_y = D \sin \left\{ C \arctan \left[ B\alpha - E (B\alpha - \arctan(B\alpha)) \right] \right\}
+\]</div>
+<p>其中:</p>
+<ul>
+<li><span class="arithmatex">\(D = \mu \cdot F_z\)</span>: <strong>峰值因子</strong>(Peak Factor),决定最大侧偏力</li>
+<li><span class="arithmatex">\(C\)</span>: <strong>形状因子</strong>(Shape Factor),一般取 1.3 左右</li>
+<li><span class="arithmatex">\(B\)</span>: <strong>刚度因子</strong>(Stiffness Factor),<span class="arithmatex">\(B\cdot C\cdot D = C_\alpha\)</span></li>
+<li><span class="arithmatex">\(E\)</span>: <strong>曲率因子</strong>(Curvature Factor),控制曲线在峰值附近的形状</li>
+<li>组合值 <span class="arithmatex">\(BCD\)</span> 等于原点处的侧偏刚度</li>
+</ul>
+<h4 id="313">3.1.3 侧偏刚度与垂直载荷</h4>
+<div class="arithmatex">\[
+C_\alpha(F_z) = c_1 F_z - c_2 F_z^2
+\]</div>
+<ul>
+<li><span class="arithmatex">\(c_1 &gt; 0\)</span>, <span class="arithmatex">\(c_2 &gt; 0\)</span> 为轮胎特性常数</li>
+<li>当 <span class="arithmatex">\(F_z\)</span> 增大到一定程度,<span class="arithmatex">\(C_\alpha\)</span> 增速下降并最终饱和</li>
+</ul>
+<h4 id="314-friction-ellipse">3.1.4 摩擦椭圆 (Friction Ellipse)</h4>
+<p>轮胎同时受纵向力 <span class="arithmatex">\(F_x\)</span> 和侧向力 <span class="arithmatex">\(F_y\)</span> 时,受总附着极限约束:</p>
+<div class="arithmatex">\[
+\left(\frac{F_x}{\mu_x F_z}\right)^2 + \left(\frac{F_y}{\mu_y F_z}\right)^2 \le 1
+\quad\text{或}\quad
+\sqrt{F_x^2 + F_y^2} \le \mu F_z
+\]</div>
+<ul>
+<li>当 <span class="arithmatex">\(F_x\)</span> 增大(强加速/制动),可用的 <span class="arithmatex">\(F_y\)</span> 减小 → 漂移容易在强加速或强制动时发生</li>
+<li>这解释了"油门漂移"(power oversteer)和"制动漂移"(trail braking)的物理机制</li>
+</ul>
+<h3 id="32-bicycle-model">3.2 车辆动力学 — 单轨模型 (Bicycle Model)</h3>
+<h4 id="321">3.2.1 运动微分方程</h4>
+<p>将车辆简化为前后两个车轮,忽略左右载荷转移:</p>
+<div class="arithmatex">\[
+\begin{aligned}
+m(\dot{v}_x - v_y r) &amp;= F_{xf} \cos\delta_f - F_{yf} \sin\delta_f + F_{xr} \\
+m(\dot{v}_y + v_x r) &amp;= F_{xf} \sin\delta_f + F_{yf} \cos\delta_f + F_{yr} \\
+I_z \dot{r} &amp;= l_f (F_{xf} \sin\delta_f + F_{yf} \cos\delta_f) - l_r F_{yr}
+\end{aligned}
+\]</div>
+<p>在<strong>小角度假设</strong>下(<span class="arithmatex">\(\delta_f\)</span> 很小,只关注侧向运动):</p>
+<div class="arithmatex">\[
+\begin{aligned}
+m v_x (\dot{\beta} + r) &amp;= F_{yf} + F_{yr} \\
+I_z \dot{r} &amp;= l_f F_{yf} - l_r F_{yr}
+\end{aligned}
+\]</div>
+<h4 id="322-r">3.2.2 前后轮侧偏角与 β、r 的关系</h4>
+<p>前轮侧偏角:</p>
+<div class="arithmatex">\[
+\alpha_f = \delta_f - \frac{l_f r}{v_x} - \beta
+\]</div>
+<p>后轮侧偏角:</p>
+<div class="arithmatex">\[
+\alpha_r = \frac{l_r r}{v_x} - \beta
+\]</div>
+<h4 id="323">3.2.3 在线性区间的状态方程</h4>
+<p>将 <span class="arithmatex">\(F_{yf} = C_{\alpha f} \alpha_f\)</span> 和 <span class="arithmatex">\(F_{yr} = C_{\alpha r} \alpha_r\)</span> 代入:</p>
+<div class="arithmatex">\[
+\begin{aligned}
+\begin{bmatrix} \dot{\beta} \\ \dot{r} \end{bmatrix}
+= \begin{bmatrix}
+-\frac{C_{\alpha f} + C_{\alpha r}}{m v_x} &amp; -1 - \frac{C_{\alpha f} l_f - C_{\alpha r} l_r}{m v_x^2} \\[6pt]
+-\frac{C_{\alpha f} l_f - C_{\alpha r} l_r}{I_z} &amp; -\frac{C_{\alpha f} l_f^2 + C_{\alpha r} l_r^2}{I_z v_x}
+\end{bmatrix}
+\begin{bmatrix} \beta \\ r \end{bmatrix}
++ \begin{bmatrix}
+\frac{C_{\alpha f}}{m v_x} \\[6pt]
+\frac{C_{\alpha f} l_f}{I_z}
+\end{bmatrix}
+\delta_f
+\end{aligned}
+\]</div>
+<h3 id="33">3.3 稳态转向响应</h3>
+<p>稳态下 <span class="arithmatex">\(\dot{\beta} = 0,\ \dot{r} = 0\)</span>,解得稳态横摆角速度增益:</p>
+<div class="arithmatex">\[
+\frac{r_{\text{ss}}}{\delta_f} = \frac{v_x / L}{1 + K_{ug} v_x^2}
+\]</div>
+<p><strong>不足转向梯度</strong>(Understeer Gradient):</p>
+<div class="arithmatex">\[
+K_{ug} = \frac{m}{L^2} \left(\frac{l_r}{C_{\alpha f}} - \frac{l_f}{C_{\alpha r}}\right)
+\]</div>
+<ul>
+<li><span class="arithmatex">\(K_{ug} &gt; 0\)</span>: 不足转向(Understeer)——前轮先失侧向力</li>
+<li><span class="arithmatex">\(K_{ug} = 0\)</span>: 中性转向(Neutral Steer)</li>
+<li><span class="arithmatex">\(K_{ug} &lt; 0\)</span>: 过度转向(Oversteer)——后轮先失侧向力,潜在漂移倾向</li>
+</ul>
+<p>稳态质心侧偏角:</p>
+<div class="arithmatex">\[
+\beta_{\text{ss}} = \delta_f \cdot \frac{l_r - \frac{l_f m v_x^2}{2 C_{\alpha r} L}}{L (1 + K_{ug} v_x^2)}
+\]</div>
+<h3 id="34">3.4 质心侧偏角与航向角、横摆角的关系</h3>
+<div class="arithmatex">\[\begin{aligned}
+\text{航向角} &amp;= \psi + \beta \\
+\dot{Y} &amp;= v_x \sin\psi + v_y \cos\psi \\
+\dot{X} &amp;= v_x \cos\psi - v_y \sin\psi
+\end{aligned}\]</div>
+<hr />
+<h2 id="4-beta">4. 侧偏角(\beta)估算方法</h2>
+<p>实际车辆中很难直接测量 β,需要基于可测信号进行估算。常见方法如下。</p>
+<h3 id="41-kinematic-integration">4.1 运动学直接积分法 (Kinematic Integration)</h3>
+<p>利用 GPS + IMU 的直接关系:</p>
+<div class="arithmatex">\[
+\dot{\beta} = \frac{a_y}{v_x} - r
+\]</div>
+<p>因此:</p>
+<div class="arithmatex">\[
+\beta(t) = \beta_0 + \int_0^t \left( \frac{a_y(\tau)}{v_x(\tau)} - r(\tau) \right) d\tau
+\]</div>
+<p><strong>优点</strong>:不依赖轮胎参数和路面条件<br />
+<strong>缺点</strong>:积分漂移(传感器零偏累积),需要修正或周期性重置 <span class="arithmatex">\(\beta_0\)</span></p>
+<p><strong>改进 — 融合 GPS 航向:</strong></p>
+<div class="arithmatex">\[
+\beta = \psi_{\text{GPS}} - \psi_{\text{IMU}}
+\]</div>
+<p>其中 <span class="arithmatex">\(\psi_{\text{GPS}}\)</span> 为 GPS 给出的绝对航向(Ground Track Angle),<span class="arithmatex">\(\psi_{\text{IMU}}\)</span> 为 IMU 陀螺仪积分得到的车辆朝向。</p>
+<h3 id="42-model-based-observer">4.2 动力学观测器 (Model-Based Observer)</h3>
+<p>基于线性单轨模型设计 Luenberger 观测器:</p>
+<div class="arithmatex">\[
+\begin{aligned}
+\dot{\hat{x}} &amp;= A \hat{x} + B u + L (y - C \hat{x}) \\
+\hat{x} &amp;= \begin{bmatrix} \hat{\beta} &amp; \hat{r} \end{bmatrix}^\mathsf{T}
+\end{aligned}
+\]</div>
+<p>测量输出 <span class="arithmatex">\(y = r\)</span> (横摆角速度,可由陀螺仪测得),观测器增益 <span class="arithmatex">\(L\)</span> 通过极点配置或 Kalman 滤波设计。</p>
+<p><strong>线性 Kalman 滤波器:</strong></p>
+<p>预测步:</p>
+<p>[<br />
+\hat{x}<em>{k|k-1} = A_d \hat{x}</em>{k-1|k-1} + B_d u_k<br />
+]<br />
+[<br />
+P_{k|k-1} = A_d P_{k-1|k-1} A_d^\mathsf{T} + Q<br />
+]</p>
+<p>更新步:</p>
+<p>[<br />
+K_k = P_{k|k-1} C^\mathsf{T} (C P_{k|k-1} C^\mathsf{T} + R)^{-1}<br />
+]<br />
+[<br />
+\hat{x}<em>{k|k} = \hat{x}</em>{k|k-1} + K_k (y_k - C \hat{x}<em>{k|k-1})<br />
+]<br />
+[<br />
+P</em>{k|k} = (I - K_k C) P_{k|k-1}<br />
+]</p>
+<ul>
+<li><span class="arithmatex">\(Q\)</span>: 过程噪声协方差  </li>
+<li><span class="arithmatex">\(R\)</span>: 测量噪声协方差  </li>
+</ul>
+<h3 id="43-ekf-ukf">4.3 非线性观测器 (EKF / UKF / 滑模)</h3>
+<p>当车辆进入非线性区(大侧偏角),线性模型观测器不再准确,需要非线性方法:</p>
+<p><strong>扩展 Kalman 滤波器 (EKF):</strong>在线性化点对非线性动力学模型(如 Magic Formula)进行泰勒展开。</p>
+<p><strong>无迹 Kalman 滤波器 (UKF):</strong>通过 Sigma 点传播,避免雅可比线性化误差,对强非线性更鲁棒。</p>
+<p><strong>滑模观测器 (Sliding Mode Observer):</strong></p>
+<div class="arithmatex">\[
+\dot{\hat{\beta}} = \frac{a_y}{v_x} - \hat{r} + \rho \cdot \text{sgn}(r_{\text{meas}} - \hat{r})
+\]</div>
+<ul>
+<li><span class="arithmatex">\(\rho\)</span> 为滑模增益,需大于模型不确定度上界</li>
+</ul>
+<h3 id="44">4.4 基于轮胎力传感器的直接估算</h3>
+<p>如果车辆配备车轮力传感器或可通过 CAN 信号获取各轮侧向力估算值:</p>
+<div class="arithmatex">\[
+\beta_f = \delta_f - \frac{F_{yf}}{C_{\alpha f}}, \quad \beta_r = -\frac{F_{yr}}{C_{\alpha r}}
+\]</div>
+<p>再经由运动学关系反推质心侧偏角:</p>
+<div class="arithmatex">\[
+\beta = \frac{l_r \alpha_f + l_f \alpha_r}{l_f + l_r} - \frac{l_f l_r}{v_x (l_f + l_r)} (\alpha_f - \alpha_r) r
+\]</div>
+<h3 id="45">4.5 各方法对比</h3>
+<table>
+<thead>
+<tr>
+<th>方法</th>
+<th>精度</th>
+<th>复杂性</th>
+<th>路面依赖性</th>
+<th>适用工况</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>运动学积分</td>
+<td>中等(有漂移)</td>
+<td>低</td>
+<td>低</td>
+<td>短期/有 GPS 修正</td>
+</tr>
+<tr>
+<td>线性观测器</td>
+<td>高(线性区)</td>
+<td>中</td>
+<td>高(需轮胎参数)</td>
+<td>正常行驶(ay≤0.4g)</td>
+</tr>
+<tr>
+<td>EKF/UKF</td>
+<td>高</td>
+<td>高</td>
+<td>中</td>
+<td>全工况(含极限)</td>
+</tr>
+<tr>
+<td>滑模观测器</td>
+<td>中高</td>
+<td>中</td>
+<td>中</td>
+<td>对参数鲁棒性好</td>
+</tr>
+<tr>
+<td>GPS+IMU融合</td>
+<td>高</td>
+<td>中</td>
+<td>低</td>
+<td>有良好 GPS 信号</td>
+</tr>
+</tbody>
+</table>
+<hr />
+<h2 id="5">5. 漂移控制方法</h2>
+<h3 id="51-esc-esp-vdc">5.1 电子稳定控制 (ESC / ESP / VDC)</h3>
+<p>原理:检测到车辆实际横摆角速度 <span class="arithmatex">\(r\)</span> 与驾驶员期望值 <span class="arithmatex">\(r_{\text{des}}\)</span> 偏差超过阈值时,通过<strong>单轮制动</strong>产生纠正横摆力矩。</p>
+<p><strong>期望横摆角速度:</strong></p>
+<div class="arithmatex">\[
+r_{\text{des}} = \frac{v_x / L}{1 + K_{ug} v_x^2} \cdot \delta_f
+\]</div>
+<p>受附着极限限制:</p>
+<div class="arithmatex">\[
+r_{\text{max}} = \frac{\mu g}{v_x}
+\]</div>
+<p><strong>控制策略:</strong></p>
+<ul>
+<li>不足转向(实际 <span class="arithmatex">\(r &lt; r_{\text{des}}\)</span>):制动<strong>内侧后轮</strong>,产生同向横摆力矩</li>
+<li>过度转向(实际 <span class="arithmatex">\(r &gt; r_{\text{des}}\)</span>,即漂移倾向):制动<strong>外侧前轮</strong>,产生反向横摆力矩</li>
+</ul>
+<p><strong>名义横摆力矩需求:</strong></p>
+<div class="arithmatex">\[
+\Delta M_z = I_z \cdot \left[ \dot{r}_{\text{des}} + k_p (r_{\text{des}} - r) + k_d (\dot{r}_{\text{des}} - \dot{r}) \right]
+\]</div>
+<h3 id="52-dyc">5.2 直接横摆力矩控制 (DYC) — 扭矩矢量</h3>
+<p>用于电动汽车或配有扭矩矢量差速器的车辆,通过左右轮差异化驱动/制动产生横摆力矩。</p>
+<p>单侧制动力产生的横摆力矩:</p>
+<div class="arithmatex">\[
+\Delta M_z = \frac{t_w}{2} \cdot \Delta F_x
+\]</div>
+<ul>
+<li><span class="arithmatex">\(t_w\)</span>: 轮距</li>
+<li><span class="arithmatex">\(\Delta F_x\)</span>: 左右轮纵向力差</li>
+</ul>
+<p><strong>扭矩矢量分配策略</strong> (针对过度转向/漂移抑制):</p>
+<ul>
+<li>减小外侧轮驱动力,同时增大内侧轮驱动力,产生修正横摆力矩</li>
+<li>或直接对外侧前轮施加制动</li>
+</ul>
+<p><strong>与 ESC 制动的对比:</strong></p>
+<table>
+<thead>
+<tr>
+<th>特性</th>
+<th>ESC(制动)</th>
+<th>扭矩矢量(驱动)</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>响应速度</td>
+<td>较快(建压延迟)</td>
+<td>更快(电机扭矩响应&lt;10ms)</td>
+</tr>
+<tr>
+<td>车速损失</td>
+<td>有(制动力减速)</td>
+<td>较小</td>
+</tr>
+<tr>
+<td>能效</td>
+<td>制动能耗</td>
+<td>可回收/再分配</td>
+</tr>
+<tr>
+<td>连续调节能力</td>
+<td>有限(开关式为主)</td>
+<td>连续可调</td>
+</tr>
+</tbody>
+</table>
+<h3 id="53-afs-ras">5.3 主动转向 (AFS / RAS)</h3>
+<h4 id="531-afs">5.3.1 主动前轮转向 (AFS)</h4>
+<p>在前轮转角基础上叠加修正角 <span class="arithmatex">\(\Delta \delta_f\)</span>:</p>
+<div class="arithmatex">\[
+\delta_f = \delta_{\text{driver}} + \Delta \delta_{\text{AFS}}
+\]</div>
+<p>修正横摆力矩目标与叠加角的关系(线性区):</p>
+<div class="arithmatex">\[
+\Delta \delta_{\text{AFS}} = \frac{\Delta M_{z,\text{target}}}{C_{\alpha f} \cdot l_f}
+\]</div>
+<h4 id="532-ars-ras">5.3.2 主动后轮转向 (ARS / RAS)</h4>
+<p>后轮同向或反向偏转,改变车辆横摆响应:</p>
+<div class="arithmatex">\[
+\frac{r}{\delta_f} = \frac{v_x / L}{1 + K_{ug} v_x^2} \cdot \frac{1 + \frac{\delta_r}{\delta_f}}{1 - \frac{K_{ug,r}}{K_{ug}} \cdot \frac{\delta_r}{\delta_f}}
+\]</div>
+<ul>
+<li>低速反向转向(<span class="arithmatex">\(\delta_r\)</span> 与 <span class="arithmatex">\(\delta_f\)</span> 反向):减小转弯半径,提高灵活性</li>
+<li>高速同向转向(<span class="arithmatex">\(\delta_r\)</span> 与 <span class="arithmatex">\(\delta_f\)</span> 同向):增大转弯半径,提升稳定性,抑制漂移倾向</li>
+</ul>
+<h3 id="54">5.4 漂移控制的物理极限</h3>
+<p>受摩擦椭圆约束,任何控制方法都无法让车辆突破摩擦极限。控制漂移的物理上限为:</p>
+<div class="arithmatex">\[
+|a_y| \le \mu g, \quad |r| \le \frac{\mu g}{v_x}, \quad |\dot{\beta} + r| \le \frac{\mu g}{v_x}
+\]</div>
+<p>稳定行驶的充分条件(β 有界):</p>
+<div class="arithmatex">\[
+\frac{C_{\alpha f} + C_{\alpha r}}{m v_x} &gt; 0 \quad\text{且}\quad \frac{C_{\alpha f} C_{\alpha r} L^2}{m I_z v_x^2} + \frac{C_{\alpha f} l_f - C_{\alpha r} l_r}{I_z} &gt; 0
+\]</div>
+<ul>
+<li>当后轴侧偏刚度 <span class="arithmatex">\(C_{\alpha r}\)</span> 过小(低附路面、后轮磨损、胎压异常)时,第二项变为负,系统稳定性裕度降低,漂移倾向增加</li>
+</ul>
+<h3 id="55">5.5 漂移操控技术(赛车)</h3>
+<p>对于受控漂移,驾驶员通过以下手段维持侧滑稳态:</p>
+<p><strong>典型平衡方程(稳态漂移):</strong></p>
+<div class="arithmatex">\[
+\begin{aligned}
+m a_y &amp;= F_{yf} \cos\delta_f + F_{yr} \\
+0 &amp;\approx F_{xf} \sin\delta_f \cdot l_f - (F_{yf} \cos\delta_f) \cdot l_f + F_{yr} \cdot l_r
+\end{aligned}
+\]</div>
+<p>其中后轮侧向力处于饱和状态:</p>
+<div class="arithmatex">\[
+F_{yr} \approx \mu_r \cdot F_{zr}, \quad \alpha_r \approx 10^\circ \text{--} 30^\circ
+\]</div>
+<p>驾驶员输入:</p>
+<ul>
+<li><strong>反打方向盘</strong>(countersteer):<span class="arithmatex">\(\delta_f\)</span> 转向外侧,使前轮产生指向弯内的侧向力维持车辆在弯道内</li>
+<li><strong>油门控制</strong>:控制后轮滑转率,从而控制后轴侧向力可用裕度(摩擦椭圆耦合)</li>
+<li><strong>制动/离合</strong>:通过纵向力改变前后轴载荷转移,改变前后轴侧偏刚度分配</li>
+</ul>
+<hr />
+<h2 id="6">6. 总结与工程要点</h2>
+<ol>
+<li><strong>侧偏角是连接轮胎力学与整车动力学的核心变量</strong>——它既是轮胎力产生的输入,又直接反映了车辆的稳定状态</li>
+<li><strong>线性侧偏模型(<span class="arithmatex">\(F_y = C_\alpha \alpha\)</span>)只适用于 a_y ≤ 0.3~0.4g 的正常行驶范围</strong>,极限工况必须使用非线性模型(Magic Formula 等)</li>
+<li><strong>质心侧偏角 β 的估算</strong>是 ESC/VDC 系统的核心技术挑战,工程中常用运动学积分 + 动力学观测器融合的方法,兼顾实时性和精度</li>
+<li><strong>漂移控制的本质是管理轮胎摩擦余量</strong>——通过制动/扭矩/转向在四个车轮间重新分配纵向力与侧向力,使车辆维持在期望的稳定边界内</li>
+<li><strong>在台架试验/实车测试中</strong>,如果发现"每次夹紧后退一圈"的现象(如你在 FF.mat 中分析的),这与这里讨论的轮胎侧偏无直接关系,而更应关注传动链刚度/间隙(机械传动)+力饱和(电磁力矩)—见 2026-09-04 的分析结论</li>
+</ol>
+<hr />
+<h2 id="7">7. 参考文献</h2>
+<ol>
+<li>Pacejka, H. B. <em>Tire and Vehicle Dynamics</em>, 3rd ed., Butterworth-Heinemann, 2012.</li>
+<li>Rajamani, R. <em>Vehicle Dynamics and Control</em>, 2nd ed., Springer, 2012.</li>
+<li>Wong, J. Y. <em>Theory of Ground Vehicles</em>, 4th ed., Wiley, 2008.</li>
+<li>Gillespie, T. D. <em>Fundamentals of Vehicle Dynamics</em>, SAE International, 1992.</li>
+<li>Reza N. Jazar. <em>Vehicle Dynamics: Theory and Application</em>, 3rd ed., Springer, 2017.</li>
+<li>van Zanten, A. T. "Bosch ESP Systems: 5 Years of Experience," SAE Technical Paper 2000-01-1633, 2000.</li>
+<li>Kiencke, U. &amp; Nielsen, L. <em>Automotive Control Systems</em>, 2nd ed., Springer, 2005.</li>
+<li>VDO / Continental. "Electronic Stability Program (ESP) — Control Logic and Function Description," 2004.</li>
+</ol>
+</body>
+</html>

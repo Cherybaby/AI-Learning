@@ -81,7 +81,7 @@ def main():
 		packed = (b & 0xFF) | ((c & 0xFF) << 8) | ((d & 0x3) << 16) | ((e & 0x1) << 18) | ((f & 0x1) << 19)
 		packed_values.append(str(packed))
 
-	print(",".join(packed_values))
+	print(",".join(v + "U" for v in packed_values))
 	print(";".join(packed_values))
 
 
