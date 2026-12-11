@@ -1,6 +1,6 @@
-# Transformer 架构详解：Encoder-Decoder 架构与推理过程
+# Transformer 架构详解：Encoder-Decoder 与 Decoder-Only 架构及训练推理过程
 
-> 本文以 **Seq2Seq Attention (Encoder-Decoder Transformer)** 为例，系统梳理 Transformer 的 Encoder/Decoder 架构、核心模块原理，并重点阐述推理（Inference）过程的完整流程。每一部分均附带**输入/输出维度示例**帮助理解。
+> 本文以 **Seq2Seq Attention (Encoder-Decoder Transformer)** 为主线，系统梳理 Transformer 的 Encoder/Decoder 架构、核心模块原理与推理（Inference）流程，并在此基础上补充 **Decoder-Only（GPT 系）** 架构的完整剖析，含训练与推理的实际算例。每一部分均附带**输入/输出维度示例**帮助理解。
 
 ---
 
@@ -20,15 +20,21 @@
   - [3.2 Masked Self-Attention & Causal Mask](#32-masked-self-attention--causal-mask)
   - [3.3 Cross-Attention (Encoder-Decoder Attention)](#33-cross-attention-encoder-decoder-attention)
   - [3.4 Decoder 完整前向过程](#34-decoder-完整前向过程)
-- [四、推理过程详解](#四推理过程详解)
-  - [4.1 推理 vs 训练的核心区别](#41-推理-vs-训练的核心区别)
-  - [4.2 Encoder 推理](#42-encoder-推理)
-  - [4.3 Decoder 自回归推理](#43-decoder-自回归推理)
-  - [4.4 KV Cache 优化](#44-kv-cache-优化)
-  - [4.5 完整推理流程示例](#45-完整推理流程示例)
-- [五、维度汇总与实例](#五维度汇总与实例)
-  - [5.1 各模块维度速查表](#51-各模块维度速查表)
-  - [5.2 完整数值示例：英译中翻译](#52-完整数值示例英译中翻译)
+- [四、Decoder-Only 架构详解（GPT 系列）](#四decoder-only-架构详解gpt-系列)
+  - [4.1 三种架构形态对比](#41-三种架构形态对比)
+  - [4.2 网络结构与维度](#42-网络结构与维度)
+  - [4.3 训练方法举例：Next-Token Prediction](#43-训练方法举例next-token-prediction)
+  - [4.4 推理方法举例：前缀续写与 KV Cache](#44-推理方法举例前缀续写与-kv-cache)
+  - [4.5 与 Encoder-Decoder 的取舍](#45-与-encoder-decoder-的取舍)
+- [五、推理过程详解](#五推理过程详解)
+  - [5.1 推理 vs 训练的核心区别](#51-推理-vs-训练的核心区别)
+  - [5.2 Encoder 推理](#52-encoder-推理)
+  - [5.3 Decoder 自回归推理](#53-decoder-自回归推理)
+  - [5.4 KV Cache 优化](#54-kv-cache-优化)
+  - [5.5 完整推理流程示例](#55-完整推理流程示例)
+- [六、维度汇总与实例](#六维度汇总与实例)
+  - [6.1 各模块维度速查表](#61-各模块维度速查表)
+  - [6.2 完整数值示例：英译中翻译](#62-完整数值示例英译中翻译)
 
 ---
 
@@ -74,6 +80,8 @@ Transformer（Vaswani et al., 2017）采用 **Encoder-Decoder** 架构：
 | **Self-Attention** | 序列内任意两位置直接交互 | "全体讨论，按重要性投票" |
 | **Cross-Attention** | Decoder 查询 Encoder 的输出 | "查笔记，看原文对应位置" |
 | **Causal Mask** | 防止 Decoder 偷看未来 token | "写作时不能看还没写的句子" |
+
+**架构家族**：Encoder 与 Decoder 在工程中常被拆开单独使用，形成三种形态——只保留 Encoder 的 BERT 系、保留两者的 T5/Whisper 系、只保留 Decoder 的 GPT 系。第二、三章分别剖析 Encoder 与 Decoder 的结构，第四章补充 **Decoder-Only** 架构及其训练、推理实例，第五章讲解推理流程。
 
 **超参数约定**（本文统一使用以下数值演示）：
 
@@ -478,9 +486,274 @@ Softmax: [7, vocab_size]                 ← 每个位置的概率分布
 
 ---
 
-## 四、推理过程详解
+## 四、Decoder-Only 架构详解（GPT 系列）
 
-### 4.1 推理 vs 训练的核心区别
+### 4.1 三种架构形态对比
+
+第二、三章讲的是原始 Transformer 的 **Encoder-Decoder** 组合。工程实践中这两个模块常被拆开单独使用，形成三种主流形态：
+
+| 形态 | 代表模型 | 组成 | 典型任务 | 输入 → 输出 |
+|------|---------|------|---------|------------|
+| **Encoder-Only** | BERT、RoBERTa、DeBERTa | N 层无 mask 的 Self-Attention + FFN | 理解类：分类、实体抽取、向量检索 | 一条序列 → 每个位置的表示（或一个句向量） |
+| **Encoder-Decoder** | 原始 Transformer、T5、BART、Whisper | Encoder（第二章）+ Decoder（第三章） | 序列到序列：翻译、摘要、语音识别 | 源序列 + 目标序列 → 目标序列 |
+| **Decoder-Only** | GPT-1/2/3/4、Llama、Qwen、DeepSeek | N 层 Masked Self-Attention + FFN | 统一为"续写"：对话、翻译、代码、推理 | 一条序列 → 同一序列的下一 token 分布 |
+
+Decoder-Only 的简化只有一句话：**删掉 Encoder 和 Cross-Attention，让"理解输入"和"生成输出"共用同一条带因果掩码的序列**。结构统一带来数据格式的统一——任务差异不再靠结构体现，而靠 prompt 模板体现：
+
+```
+翻译:  "把下面这句话翻译成中文：The cat sat on the mat。译文：猫坐在垫子上"
+分类:  "评论：这家店的服务真差。情感：负面"
+对话:  "<user>你好</user><assistant>你好，有什么可以帮你？"
+```
+
+模型看到的永远只是"前文 → 下一个 token"，这也是 GPT 系能用一个训练目标覆盖所有任务的根本原因。
+
+### 4.2 网络结构与维度
+
+```
+┌───────────── Transformer Decoder-Only（GPT 系）─────────────┐
+│  Input Token IDs  [T]                                        │
+│         ↓                                                    │
+│  Token Embedding + Positional Encoding(RoPE)  [T, d_model]   │
+│         ↓                                                    │
+│  ┌────────────────────────────────────────────────────────┐ │
+│  │ DecoderLayer × N                                       │ │
+│  │   ① Masked Multi-Head Self-Attention (Causal Mask)      │ │
+│  │      残差 + LayerNorm  (Pre-Norm)                      │ │
+│  │   ② FFN（现代模型多用 SwiGLU，d_ff ≈ 2.7×d_model）      │ │
+│  │      残差 + LayerNorm                                  │ │
+│  └────────────────────────────────────────────────────────┘ │
+│         ↓                                                    │
+│  Final LayerNorm                                             │
+│         ↓                                                    │
+│  Linear（与 Embedding 共享权重 weight tying）→ logits [T, V] │
+└──────────────────────────────────────────────────────────────┘
+```
+
+与第三章 Decoder 的差异对照：
+
+| 对比项 | Encoder-Decoder（第三章） | Decoder-Only（GPT） |
+|--------|--------------------------|---------------------|
+| 每层子层数 | 3 个：Masked SA → Cross-Attn → FFN | 2 个：Masked SA → FFN |
+| Q/K/V 来源 | Cross-Attn 的 K/V 来自 Encoder | 三者都来自同一条序列 |
+| 序列条数 | 源序列 \(T_{enc}\) + 目标序列 \(T_{dec}\) | 只有一条序列 \(T\) |
+| 归一化位置 | Post-LN | Pre-LN（深层训练更稳定） |
+| 位置编码 | 正弦绝对位置编码 | 可学习 PE 或 RoPE（相对位置、可外推） |
+| 注意力 mask | 目标侧因果 mask；源侧无 mask | 全局因果 mask + padding mask |
+
+**维度流动**（一条 6 token 的序列，\(d_{model}=512\)、\(h=8\)、\(V=30000\)）：
+
+```
+输入 ids:            [6]                "<bos> 我 爱 变压器 是 什么"
+Token Embedding:     [6, 512]
++ 位置编码:          [6, 512]
+── Decoder Layer 1..N（N=12~32）─────────────────────────────
+   Masked Self-Attn:  Q=K=V=X            → 每头 [6, 64] × 8
+                      QK^T = [6, 6] → + 因果 mask → softmax → ×V
+                      concat → [6, 512] → 残差+Norm → [6, 512]
+   FFN:               [6, 512] → [6, 2048] → [6, 512]
+                      残差+Norm → [6, 512]
+────────────────────────────────────────────────────────────
+Final LayerNorm:     [6, 512]
+Linear:              [6, 30000]          ← 每行一个词表分布
+```
+
+关键点：**一次前向同时产出 6 个预测**。第 \(t\) 行只依赖位置 \(0..t\)，其含义正是"给定前 \(t+1\) 个 token 后，下一个 token 的分布"。训练能并行、推理必须串行的根源都在这里。
+
+### 4.3 训练方法举例：Next-Token Prediction
+
+#### 4.3.1 数据构造：输入与标签错一位
+
+```
+原始序列:   [<bos>, 我, 爱, 变压器, <eos>]       共 5 个 token
+输入 x:    [<bos>, 我, 爱, 变压器]                [4]
+标签 y:    [我, 爱, 变压器, <eos>]                [4]    ← x 左移一位
+```
+
+损失为 4 个位置的平均交叉熵：
+
+\[
+\mathcal{L} = -\frac{1}{T}\sum_{t=1}^{T} \log\, p_\theta\left(y_t \mid x_{<t}\right)
+\]
+
+因果 mask 保证第 \(t\) 行看不到 \(x_t\) 及之后的位置，因此这 4 个"时间步"的训练样本只需要 **1 次前向**。这与第三章 3.4 节的 Teacher Forcing 完全等价，只是不再有独立的 Encoder 输入与 Cross-Attention。
+
+#### 4.3.2 训练代码（PyTorch 风格伪代码）
+
+```python
+import torch
+import torch.nn.functional as F
+
+def lm_loss(model, input_ids, labels):
+    """input_ids, labels: [B, T]，labels 已左移一位（通常由 dataloader 构造）"""
+    logits = model(input_ids=input_ids)          # [B, T, V]
+    return F.cross_entropy(
+        logits.reshape(-1, logits.size(-1)),     # [B*T, V]
+        labels.reshape(-1),                      # [B*T]
+        ignore_index=-100,                       # prompt / padding 位置不计 loss
+    )
+
+# 训练循环骨架
+opt = torch.optim.AdamW(model.parameters(), lr=3e-4, weight_decay=0.1)
+for step, batch in enumerate(loader):
+    loss = lm_loss(model, batch["input_ids"], batch["labels"])
+    loss.backward()
+    torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
+    opt.step()
+    opt.zero_grad(set_to_none=True)
+    sched.step()                                  # cosine decay + warmup
+```
+
+#### 4.3.3 一个 batch 的维度与显存
+
+设 batch=2、序列长 1024、词表 30000、fp16：
+
+| 张量 | 形状 | 元素数 | fp16 占用 |
+|------|------|-------|----------|
+| input_ids | [2, 1024] | 2,048 | 4 KiB |
+| hidden | [2, 1024, 512] | 1,048,576 | 2 MiB |
+| logits | [2, 1024, 30000] | 61,440,000 | ≈117 MiB |
+
+注意 logits 是显存大户（元素数是 hidden 的约 58 倍），所以大词表训练常用 **chunked loss / fused cross-entropy**，分块计算避免一次性物化整个 [B, T, V] 张量。
+
+#### 4.3.4 SFT 阶段的 loss masking
+
+指令微调时只有回答是监督目标，prompt 只作为上下文：
+
+```
+tokens: <bos> <user> 你好 </user> <assistant> 你好呀 </assistant> <eos>
+labels: -100  -100  -100  -100    -100       你好呀 </assistant> <eos>
+```
+
+配合 `ignore_index=-100`，反向传播时 prompt 部分的梯度为 0，但它的 K/V 依然参与注意力（即"看过但不学"）。如果为了省算力直接把 prompt 裁掉，模型就失去了条件上下文，这是最常见的实现错误之一。
+
+#### 4.3.5 典型训练配置（7B 级模型示例）
+
+| 配置项 | 典型取值 |
+|--------|---------|
+| 优化器 | AdamW，\(\beta_1=0.9,\ \beta_2=0.95\) |
+| 学习率 | 预训练 3e-4；SFT 1e-5 ~ 2e-5 |
+| 调度 | 线性 warmup（1% ~ 2%）+ cosine decay |
+| 精度 | bf16 混合精度 + fp32 master weights |
+| 全局 batch | 0.5M ~ 4M token |
+| 梯度裁剪 | 1.0 |
+| 正则 | weight decay 0.1、dropout 0.0 ~ 0.1 |
+| 数据组织 | 多文档拼接到定长（packing）+ 文档间 attention mask 隔离 |
+
+训练阶段**不需要 KV Cache**：整段序列一次前向，历史 K/V 就在同一次矩阵乘法中算出来了。
+
+---
+
+### 4.4 推理方法举例：前缀续写与 KV Cache
+
+先把训练与推理的差别摆在一起（这是 Decoder-Only 最需要记住的一张表）：
+
+| 方面 | 训练 | 推理 |
+|------|------|------|
+| 输入长度 | 定长 T（packing） | prompt 长度 + 已生成长度 |
+| 前向次数 | 1 次 = T 个预测 | 1 次 prefill + 每 token 1 次 decode |
+| 注意力矩阵 | [T, T] 因果 mask | prefill [T_p, T_p]；decode [1, T_p+k] |
+| KV Cache | 不需要 | 必需，否则复杂度退化 |
+| 输出用途 | 算交叉熵、反传 | 采样下一个 token |
+
+#### 4.4.1 两个阶段：Prefill 与 Decode
+
+```
+Prompt: "把下面这句话翻译成中文：The cat sat on the mat。译文："
+
+── Prefill（一次并行，算完整个 prompt）──────────────────
+  prompt ids [20] → 一次前向 → logits [20, 30000]
+                  → 只取第 19 行决定第 21 个 token
+                  → 每层 K/V 写入 cache：[20, 64] × 8 头 × N 层
+
+── Decode（逐 token 串行，每步 1 个 token）─────────────
+  step 1: 输入上一轮新 token → Q=[1, 64]
+          K_cache/V_cache = [21, 64]（追加 1 行）
+          QK^T = [1, 21] → softmax → ×V → [1, 64]
+          → logits [1, 30000] → 采样得 "坐"
+  step 2: K_cache/V_cache = [22, 64] ...
+  直到采样出 <eos> 或达到 max_new_tokens
+```
+
+**维度对照表**（\(T_{prompt}=20\)，目标句"猫坐在垫子上。"共 5 个 token）：
+
+| 阶段 | 输入形状 | Self-Attn 的 QK^T | 新增 cache 行数 | 输出 |
+|------|---------|------------------|----------------|------|
+| Prefill | [20, 512] | [20, 20] | 20 | logits [20, 30000]，取最后一行 → "猫" |
+| Decode 1 | [1, 512] | [1, 21] | 1 | logits [1, 30000] → "坐" |
+| Decode 2 | [1, 512] | [1, 22] | 1 | logits [1, 30000] → "在" |
+| Decode 3 | [1, 512] | [1, 23] | 1 | logits [1, 30000] → "垫子" |
+| Decode 4 | [1, 512] | [1, 24] | 1 | logits [1, 30000] → "上" |
+| Decode 5 | [1, 512] | [1, 25] | 1 | logits [1, 30000] → "。" |
+
+与 5.4 节同理，KV Cache 把 Decode 每步的计算量从 \(O(T^2)\) 压到 \(O(T)\)；区别在于 Decoder-Only 连 Encoder 都没有，**缓存的只是唯一那条序列的历史**。
+
+#### 4.4.2 采样策略的具体计算
+
+同一份 logits，经 temperature 与 top-p 处理后分布会明显不同：
+
+```
+原始 logits:        [猫: 2.1, 坐: 1.75, 垫: 1.4, 的: 0.7, 其余合计 ≈ 0]
+T = 0.7 缩放:       [猫: 3.0, 坐: 2.5, 垫: 2.0, 的: 1.0]
+softmax:            [猫: 0.45, 坐: 0.27, 垫: 0.16, 的: 0.06, 其余 0.06]
+累计概率:             0.45   0.72   0.88   0.94
+top-p = 0.9 截断:    保留 {猫, 坐, 垫, 的}（累计 0.94 首次 ≥ 0.9）
+重归一化:           [猫: 0.48, 坐: 0.29, 垫: 0.17, 的: 0.06]
+按此分布采样 → 约 48% 概率得到 "猫"（greedy 则 100% 选 "猫"）
+```
+
+| 策略 | 做法 | 效果 |
+|------|------|------|
+| Greedy | 取概率最大值，等价于 \(T \to 0\) | 确定、易重复，适合翻译/抽取 |
+| Temperature | logits 除以 \(T\) | \(T<1\) 更尖锐（保守），\(T>1\) 更平坦（发散） |
+| Top-k | 只保留概率最高的 k 个 | 截掉长尾，k=40~50 常用 |
+| Top-p（nucleus） | 保留累计概率不超过 p 的最小集合 | 候选集自适应，p=0.9~0.95 常用 |
+| Repetition penalty | 对已出现 token 的 logit 打折 | 抑制复读 |
+
+#### 4.4.3 KV Cache 显存估算
+
+\[
+\text{Cache} = 2 \times N_{layer} \times T \times n_{kv} \times d_{head} \times \text{bytes}
+\]
+
+以 Llama-3-8B 规模为例（\(N_{layer}=32\)、\(n_{heads}=32\)、\(n_{kv}=8\) 的 GQA、\(d_{head}=128\)、fp16 即 2 字节、\(T=4096\)）：
+
+| 配置 | 每 token 每层 | 单条 4096 长度 | 说明 |
+|------|--------------|---------------|------|
+| MHA（\(n_{kv}=32\)） | 16 KiB | 2 GiB | KV 头不共享 |
+| GQA（\(n_{kv}=8\)） | 4 KiB | 512 MiB | KV 头数除 4，显存同步下降 |
+| GQA + int8 量化 | 2 KiB | 256 MiB | 精度略降，长上下文常用 |
+
+batch=8 时上表数字再 ×8；上下文从 4K 扩到 128K 再 ×32。因此长上下文推理的主要瓶颈是 KV Cache，而不是算力。
+
+#### 4.4.4 推理侧常见加速手段
+
+| 手段 | 作用 |
+|------|------|
+| GQA / MQA | 减少 KV 头数，直接压缩 Cache |
+| PagedAttention | KV Cache 按页分配，消除显存碎片（vLLM） |
+| Continuous batching | 请求级动态拼批，吞吐提升数倍 |
+| Chunked prefill | 长 prompt 分块预填，与 decode 交错调度 |
+| 量化 | 权重/KV 降至 int8/int4，降显存提带宽 |
+| 投机解码 | 小模型草拟 k 个 token，大模型一次前向并行验证，接近无损加速 2~3 倍 |
+
+### 4.5 与 Encoder-Decoder 的取舍
+
+| 维度 | Decoder-Only | Encoder-Decoder |
+|------|-------------|-----------------|
+| 参数利用 | 全部参数在一条流上，同参数量下通用性更强 | Cross-Attention 占用约 1/3 参数 |
+| 任务统一性 | 一个 LM loss 覆盖所有任务，扩展到大模型最省事 | 需要源/目标两套序列与对齐数据 |
+| 上下文利用 | 因果注意力，输入部分也只能单向看 | Encoder 可双向编码完整输入 |
+| 适配任务 | 开放生成、对话、代码、思维链 | 翻译、摘要、语音识别等强对齐 Seq2Seq |
+| 典型代表 | GPT、Llama、Qwen、DeepSeek | T5、BART、Whisper、传统 NMT 系统 |
+
+实践中的折中：**prefix-LM**（输入段用双向 mask、输出段用因果 mask，如 UniLM、GLM 系列），本质是在两种形态之间滑动。选型经验：输出需要"自由续写"且任务可被 prompt 描述 → Decoder-Only；输入必须被完整理解、输出与输入强对齐 → Encoder-Decoder。
+
+---
+
+## 五、推理过程详解
+
+### 5.1 推理 vs 训练的核心区别
 
 | 方面 | 训练 | 推理 |
 |------|------|------|
@@ -490,7 +763,9 @@ Softmax: [7, vocab_size]                 ← 每个位置的概率分布
 | **Encoder** | 每批运行一次 | 每个样本运行一次 |
 | **优化技术** | Dropout 等正则化 | KV Cache 加速 |
 
-### 4.2 Encoder 推理
+> 上表针对 Encoder-Decoder；Decoder-Only 没有 Encoder，训练/推理的差异对比见 **4.4 节**开头的对照表。
+
+### 5.2 Encoder 推理
 
 Encoder 在推理时与训练时**完全相同**：
 
@@ -516,7 +791,7 @@ enc_out = encoder(src_embed)                      # [6, 512]
 cache = {"enc_out": enc_out}  # [6, 512] → 不变
 ```
 
-### 4.3 Decoder 自回归推理
+### 5.3 Decoder 自回归推理
 
 Decoder 推理时逐步生成输出，**每步只生成一个 token**：
 
@@ -596,7 +871,7 @@ Step 2:
 最终: 选累计概率最高的序列
 ```
 
-### 4.4 KV Cache 优化
+### 5.4 KV Cache 优化
 
 **问题**：自回归推理中，第 \(t\) 步的 Q, K, V 包含了第 \(0\) 到 \(t-1\) 步所有 token 的 K, V。这些 K, V 在前 \(t-1\) 步已经计算过了，每次重新计算浪费巨大。
 
@@ -663,7 +938,7 @@ output = attn(Q, K_cache, V_cache)
 | 无 KV Cache | \(\sum_{t=0}^{99} (t+1)^2 \approx 338,350\) | 100% |
 | 有 KV Cache | \(\sum_{t=0}^{99} (t+1) \approx 5,050\) | **1.5%** |
 
-### 4.5 完整推理流程示例
+### 5.5 完整推理流程示例
 
 完整翻译推理流程：
 
@@ -716,9 +991,9 @@ Decoder Step 5:
 
 ---
 
-## 五、维度汇总与实例
+## 六、维度汇总与实例
 
-### 5.1 各模块维度速查表
+### 6.1 各模块维度速查表
 
 **通用设置**：\(d_{model}=512,\ h=8,\ d_k=d_v=64,\ d_{ff}=2048,\ T_{enc}=10,\ T_{dec}=8\)
 
@@ -764,7 +1039,7 @@ Decoder (推理，自回归第 t 步):
   ↓  Linear → [1, vocab_size] → softmax → 选下一个 token
 ```
 
-### 5.2 完整数值示例：英译中翻译
+### 6.2 完整数值示例：英译中翻译
 
 **设定**：
 
@@ -908,4 +1183,7 @@ for step in range(10):  # 最多生10步
 | **推理** | 自回归，逐 token 生成，Encoder 只运行一次，Decoder 逐步运行 |
 | **KV Cache** | 缓存历史 K/V，避免重复计算，将推理复杂度从 \(O(T^3)\) 降至 \(O(T^2)\) |
 | **输入维度** | 始终为 [序列长度, d_model]，d_model 是统一的隐层维度 |
+| **Decoder-Only** | 去掉 Encoder 与 Cross-Attention，仅 Masked Self-Attention + FFN；一条序列进、一条序列出 |
+| **Decoder-Only 训练** | Next-Token Prediction：标签 = 输入左移一位，因果 mask 让 T 个预测在一次前向里并行算完；SFT 时 prompt 只置 -100 不参与 loss |
+| **Decoder-Only 推理** | Prefill 并行处理 prompt，Decode 逐 token；KV Cache 必需，配合 temperature/top-k/top-p 采样 |
 | **输出维度** | Decoder 最后经过 Linear 投影到 [序列长度, vocab_size]，再 softmax 取概率 |
